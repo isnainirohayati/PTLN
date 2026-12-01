@@ -77,6 +77,13 @@ Setelah itu buka tab **Deployments**, klik **⋯** pada deployment terbaru, lalu
 - **Android (Chrome):** buka alamat aplikasi, lalu pilih menu ⋮ → **Install app** atau **Add to Home screen**.
 - **iPhone (Safari):** buka alamat aplikasi, lalu pilih tombol Share → **Add to Home Screen**.
 
+## Akun siswa & akun guru
+
+- **Tim PIC (guru):** email yang terdaftar di menu **Tim PIC** (dan `ADMIN_EMAILS`). Melihat dan mengelola seluruh data.
+- **Siswa:** setiap akun Google sekolah lain yang login **otomatis terdaftar sebagai siswa**. Siswa hanya melihat menu siswa (Beranda, Profil Saya, Hasil Tes Saya, Target Kampus, Beasiswa Cocok, Beasiswa Garuda, Beasiswa Lain, Dokumen Saya, Agenda) dan hanya data miliknya sendiri. Server tidak pernah mengirim data siswa lain, tugas tim, catatan konsultasi, atau pengaturan ke akun siswa.
+- Siswa baru muncul di Dashboard guru sebagai **"siswa baru mendaftar sendiri"** untuk diverifikasi dan diberi PIC pendamping.
+- Agenda hanya terlihat oleh siswa bila kolom **Ditampilkan ke** diisi **Semua siswa**.
+
 ## Keamanan & data
 
 - **Login dibatasi:** hanya akun Google Workspace di `ALLOWED_DOMAIN` yang bisa login. Server memeriksa klaim `hd` pada token Google, tidak hanya akhiran email.
