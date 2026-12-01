@@ -1,4 +1,4 @@
-import { getUser, redis, KEYS, send, coordEmails, teamSig } from '../lib/auth.js';
+import { getUser, redis, KEYS, send, coordEmails, teamSig, isStaff, findStudent, reduceFor, mergeFrom, newStudent } from '../lib/auth.js';
 
 // Simpan hanya jika versi di server masih sama dengan versi yang dimuat klien
 // (mencegah perubahan anggota lain tertimpa), lalu buat backup harian pertama.
@@ -14,22 +14,82 @@ return {1, v}
 `;
 
 const MAX_BYTES = 4_000_000;
+const today = () => new Date().toISOString().slice(0, 10);
+
+async function readAll() {
+  const [ver, raw, by] = await Promise.all([redis.get(KEYS.version), redis.get(KEYS.state), redis.get(KEYS.by)]);
+  let state = null;
+  try { state = raw ? JSON.parse(raw) : null; } catch { state = null; }
+  return { version: Number(ver || 0), raw, state, by: by || '' };
+}
+
+async function casSave(base, stateStr, email) {
+  const r = await redis.eval(
+    SAVE_LUA,
+    [KEYS.version, KEYS.state, KEYS.by, KEYS.backup(today())],
+    [String(base), stateStr, email, String(60 * 86400)],
+  );
+  return { ok: Number(r[0]) === 1, version: Number(r[1]) };
+}
+
+// Ubah data lengkap secara atomik (dipakai untuk siswa: daftar otomatis & simpan data sendiri).
+async function updateWith(email, fn) {
+  for (let i = 0; i < 6; i++) {
+    const cur = await readAll();
+    if (!cur.state) return null;
+    const out = fn(cur.state);
+    if (out === false) return { state: cur.state, version: cur.version };
+    const r = await casSave(cur.version, JSON.stringify(cur.state), email);
+    if (r.ok) return { state: cur.state, version: r.version };
+  }
+  throw new Error('Server sedang sibuk, coba lagi.');
+}
 
 export default async function handler(req, res) {
   const u = await getUser(req);
   if (u.error) return send(res, u.status, { error: u.error });
 
-  if (req.method === 'GET') {
-    const [ver, by] = await Promise.all([redis.get(KEYS.version), redis.get(KEYS.by)]);
-    const version = Number(ver || 0);
-    if (req.query.since !== undefined && Number(req.query.since) === version) {
-      return send(res, 200, { version });
+  let cur = await readAll();
+  const staff = !cur.state ? u.admin : isStaff(u, cur.state);
+
+  // ---------- SISWA ----------
+  if (!staff) {
+    if (!cur.state) return send(res, 200, { state: null, notReady: true, role: 'siswa', email: u.email, version: 0 });
+    try {
+      if (req.method === 'GET') {
+        let s = findStudent(cur.state, u.email);
+        if (!s) {
+          const r = await updateWith(u.email, st => { if (findStudent(st, u.email)) return false; newStudent(st, u); });
+          cur = { ...cur, state: r.state, version: r.version };
+          s = findStudent(cur.state, u.email);
+        }
+        if (req.query.since !== undefined && Number(req.query.since) === cur.version) return send(res, 200, { version: cur.version });
+        return send(res, 200, { state: JSON.stringify(reduceFor(cur.state, s.id)), version: cur.version, email: u.email, role: 'siswa', owner: false });
+      }
+      if (req.method === 'POST') {
+        const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+        if (typeof body.state !== 'string' || body.state.length > MAX_BYTES) return send(res, 400, { error: 'Data tidak valid.' });
+        let mine; try { mine = JSON.parse(body.state); } catch { return send(res, 400, { error: 'Data bukan JSON yang valid.' }); }
+        let sid = null;
+        const r = await updateWith(u.email, st => {
+          const s = findStudent(st, u.email) || newStudent(st, u);
+          sid = s.id;
+          mergeFrom(st, sid, mine);
+        });
+        return send(res, 200, { ok: true, version: r.version, state: JSON.stringify(reduceFor(r.state, sid)), role: 'siswa' });
+      }
+    } catch (e) {
+      return send(res, 503, { error: e.message || 'Gagal memproses data.' });
     }
-    const state = await redis.get(KEYS.state);
-    let cur = null;
-    try { cur = state ? JSON.parse(state) : null; } catch { cur = null; }
-    const owner = u.admin || coordEmails(cur).includes(u.email);
-    return send(res, 200, { state: state ?? null, version, by: by || '', email: u.email, owner });
+    res.setHeader('Allow', 'GET, POST');
+    return send(res, 405, { error: 'Metode tidak didukung.' });
+  }
+
+  // ---------- STAF (Tim PIC / admin) ----------
+  if (req.method === 'GET') {
+    const owner = u.admin || coordEmails(cur.state).includes(u.email);
+    if (req.query.since !== undefined && Number(req.query.since) === cur.version) return send(res, 200, { version: cur.version });
+    return send(res, 200, { state: cur.raw ?? null, version: cur.version, by: cur.by, email: u.email, owner, role: 'staff' });
   }
 
   if (req.method === 'POST') {
@@ -38,37 +98,21 @@ export default async function handler(req, res) {
     if (typeof state !== 'string' || state.length > MAX_BYTES) return send(res, 400, { error: 'Data tidak valid atau terlalu besar.' });
     let next;
     try { next = JSON.parse(state); } catch { return send(res, 400, { error: 'Data bukan JSON yang valid.' }); }
-    if (!next || !Array.isArray(next.students) || !next.settings) return send(res, 400, { error: 'Struktur data tidak dikenali.' });
-
-    // Izin menyimpan: admin, atau email yang terdaftar di "Anggota tim".
-    // Saat data masih kosong / belum ada email anggota, pengguna pertama boleh menyimpan.
-    const curRaw = await redis.get(KEYS.state);
-    let cur = null;
-    try { cur = curRaw ? JSON.parse(curRaw) : null; } catch { cur = null; }
-    const teamEmails = ((cur && cur.team) || []).map(t => String(t.email || '').toLowerCase()).filter(Boolean);
-    const allowed = !cur || u.admin || teamEmails.length === 0 || teamEmails.includes(u.email);
-    if (!allowed) return send(res, 403, { denied: true, error: 'Email Anda belum terdaftar di Tim PIC.' });
+    if (!next || !Array.isArray(next.students) || !next.settings || next.role === 'siswa') return send(res, 400, { error: 'Struktur data tidak dikenali.' });
 
     // Daftar PIC (email & peran) hanya boleh diubah oleh admin atau Koordinator.
-    // Bila belum ada Koordinator beremail, perubahan pertama diizinkan.
-    const coords = coordEmails(cur);
+    const coords = coordEmails(cur.state);
     const isCoord = u.admin || coords.includes(u.email) || coords.length === 0;
-    if (cur && !isCoord && teamSig(cur) !== teamSig(next)) {
+    if (cur.state && !isCoord && teamSig(cur.state) !== teamSig(next)) {
       return send(res, 403, { teamDenied: true, error: 'Hanya Koordinator yang dapat mengubah daftar PIC.' });
     }
+    // Staf yang menyimpan harus tetap tercatat sebagai staf (cegah mengunci diri sendiri tanpa sengaja).
+    if (!u.admin && !isStaff(u, next)) return send(res, 400, { error: 'Email Anda harus tetap terdaftar di Tim PIC.' });
 
-    const today = new Date().toISOString().slice(0, 10);
-    const r = await redis.eval(
-      SAVE_LUA,
-      [KEYS.version, KEYS.state, KEYS.by, KEYS.backup(today)],
-      [String(Number(body.base || 0)), state, u.email, String(60 * 86400)],
-    );
-    const ok = Number(r[0]) === 1;
-    const version = Number(r[1]);
-    if (ok) return send(res, 200, { ok: true, version });
-
-    const [latest, by] = await Promise.all([redis.get(KEYS.state), redis.get(KEYS.by)]);
-    return send(res, 409, { conflict: true, version, state: latest, by: by || '' });
+    const r = await casSave(Number(body.base || 0), state, u.email);
+    if (r.ok) return send(res, 200, { ok: true, version: r.version });
+    const latest = await readAll();
+    return send(res, 409, { conflict: true, version: latest.version, state: latest.raw, by: latest.by });
   }
 
   res.setHeader('Allow', 'GET, POST');
