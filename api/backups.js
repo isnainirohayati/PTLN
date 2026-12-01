@@ -1,10 +1,10 @@
-import { getUser, redis, KEYS, send } from '../lib/auth.js';
+import { getUser, redis, KEYS, send, coordEmails, loadState } from '../lib/auth.js';
 
 // Daftar & isi backup harian. Hanya untuk email di ADMIN_EMAILS.
 export default async function handler(req, res) {
   const u = await getUser(req);
   if (u.error) return send(res, u.status, { error: u.error });
-  if (!u.admin) return send(res, 403, { error: 'Hanya admin (ADMIN_EMAILS) yang dapat membuka backup server.' });
+  if (!u.admin && !coordEmails(await loadState()).includes(u.email)) return send(res, 403, { error: 'Hanya Koordinator yang dapat membuka backup server.' });
 
   const date = req.query.date;
   if (date) {

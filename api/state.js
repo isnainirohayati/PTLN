@@ -1,4 +1,4 @@
-import { getUser, redis, KEYS, send } from '../lib/auth.js';
+import { getUser, redis, KEYS, send, coordEmails, teamSig } from '../lib/auth.js';
 
 // Simpan hanya jika versi di server masih sama dengan versi yang dimuat klien
 // (mencegah perubahan anggota lain tertimpa), lalu buat backup harian pertama.
@@ -26,7 +26,10 @@ export default async function handler(req, res) {
       return send(res, 200, { version });
     }
     const state = await redis.get(KEYS.state);
-    return send(res, 200, { state: state ?? null, version, by: by || '', email: u.email, owner: u.admin });
+    let cur = null;
+    try { cur = state ? JSON.parse(state) : null; } catch { cur = null; }
+    const owner = u.admin || coordEmails(cur).includes(u.email);
+    return send(res, 200, { state: state ?? null, version, by: by || '', email: u.email, owner });
   }
 
   if (req.method === 'POST') {
@@ -44,7 +47,15 @@ export default async function handler(req, res) {
     try { cur = curRaw ? JSON.parse(curRaw) : null; } catch { cur = null; }
     const teamEmails = ((cur && cur.team) || []).map(t => String(t.email || '').toLowerCase()).filter(Boolean);
     const allowed = !cur || u.admin || teamEmails.length === 0 || teamEmails.includes(u.email);
-    if (!allowed) return send(res, 403, { denied: true, error: 'Email Anda belum terdaftar di Anggota tim.' });
+    if (!allowed) return send(res, 403, { denied: true, error: 'Email Anda belum terdaftar di Tim PIC.' });
+
+    // Daftar PIC (email & peran) hanya boleh diubah oleh admin atau Koordinator.
+    // Bila belum ada Koordinator beremail, perubahan pertama diizinkan.
+    const coords = coordEmails(cur);
+    const isCoord = u.admin || coords.includes(u.email) || coords.length === 0;
+    if (cur && !isCoord && teamSig(cur) !== teamSig(next)) {
+      return send(res, 403, { teamDenied: true, error: 'Hanya Koordinator yang dapat mengubah daftar PIC.' });
+    }
 
     const today = new Date().toISOString().slice(0, 10);
     const r = await redis.eval(
