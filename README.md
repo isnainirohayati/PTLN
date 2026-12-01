@@ -69,7 +69,7 @@ Setelah itu buka tab **Deployments**, klik **⋯** pada deployment terbaru, lalu
    - **Pulihkan dari backup (.json)**: memindahkan data yang sudah diisi di versi Claude. Di versi Claude, buka **Pengaturan → Unduh backup (.json)**, lalu unggah file tersebut di sini.
    - **Mulai dengan data kosong**: untuk langsung memakai data asli.
    - **Pakai contoh data**: untuk latihan.
-3. Buka **Pengaturan → Anggota tim**, lalu isi **email akun Google sekolah** setiap anggota. Hanya email yang terdaftar (dan `ADMIN_EMAILS`) yang dapat **menyimpan** perubahan. Akun sekolah lain hanya bisa melihat.
+3. Buka **menu **Tim PIC****, lalu isi **email akun Google sekolah** setiap anggota. Hanya email yang terdaftar (dan `ADMIN_EMAILS`) yang dapat **menyimpan** perubahan. Akun sekolah lain hanya bisa melihat.
 4. Bagikan alamat aplikasi ke tim.
 
 ## Memasang di HP seperti aplikasi
@@ -80,7 +80,7 @@ Setelah itu buka tab **Deployments**, klik **⋯** pada deployment terbaru, lalu
 ## Keamanan & data
 
 - **Login dibatasi:** hanya akun Google Workspace di `ALLOWED_DOMAIN` yang bisa login. Server memeriksa klaim `hd` pada token Google, tidak hanya akhiran email.
-- **Izin menyimpan:** perubahan hanya diterima dari email di **Anggota tim** atau `ADMIN_EMAILS`.
+- **Izin menyimpan:** perubahan hanya diterima dari email di **Tim PIC** atau `ADMIN_EMAILS`.
 - **Anti-tertimpa:** bila dua orang menyimpan bersamaan, yang kedua diberi tahu dan diminta mengulang. Data yang sudah tersimpan tidak tertimpa.
 - **Sinkron otomatis:** aplikasi memeriksa perubahan dari anggota lain setiap 20 detik.
 - **Backup harian otomatis:** tersimpan 60 hari di database. Admin dapat memulihkannya lewat **Pengaturan → Backup harian di server**. Tetap lakukan **Unduh backup (.json)** berkala sebagai salinan di luar server.
